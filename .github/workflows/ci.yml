@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REGISTRY: ghcr.io
+  # Not called REGISTRY: docker-compose.yml uses that name for the optional pull-through mirror prefix.
+  IMAGE_REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/shop
 
 jobs:
@@ -90,7 +91,7 @@ jobs:
       - name: Prometheus scrapes all services
         run: |
           sleep 15
-          up=$(curl -s 'http://localhost:9090/api/v1/query?query=count(up{job=~".*-service"}==1)' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["result"][0]["value"][1])')
+          up=$(curl -s -G http://localhost:9090/api/v1/query --data-urlencode 'query=count(up{job=~".*-service"}==1)' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["result"][0]["value"][1])')
           echo "services up: $up"; test "$up" = "5"
       - name: Dump logs on failure
         if: failure()
@@ -160,7 +161,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ${{ env.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta

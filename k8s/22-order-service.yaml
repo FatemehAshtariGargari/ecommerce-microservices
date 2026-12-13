@@ -1,0 +1,102 @@
+# order-service: Deployment + Service (+HPA)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  labels: {app: order-service, part-of: shop}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: order-service}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: order-service, part-of: shop}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8003"
+        prometheus.io/path: /metrics
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: order-service
+          image: shop/order-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8003}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: ORDER_DATABASE_URL}}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: JWT_SECRET}}
+            - name: INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: INTERNAL_TOKEN}}
+            - name: AMQP_URL
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: AMQP_URL}}
+            - name: PRODUCT_SERVICE_URL
+              value: "http://product-service:8002"
+            - name: PAYMENT_SERVICE_URL
+              value: "http://payment-service:8004"
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  labels: {app: order-service}
+spec:
+  selector: {app: order-service}
+  ports:
+    - {name: http, port: 8003, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: order-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-service
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: order-service}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}

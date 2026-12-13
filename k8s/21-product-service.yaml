@@ -1,0 +1,98 @@
+# product-service: Deployment + Service (+HPA)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  labels: {app: product-service, part-of: shop}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: product-service}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: product-service, part-of: shop}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8002"
+        prometheus.io/path: /metrics
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: product-service
+          image: shop/product-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8002}
+          env:
+            - name: MONGO_URL
+              value: "mongodb://mongo:27017"
+            - name: MONGO_DB
+              value: "products"
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: JWT_SECRET}}
+            - name: INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: shop-secrets, key: INTERNAL_TOKEN}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+  labels: {app: product-service}
+spec:
+  selector: {app: product-service}
+  ports:
+    - {name: http, port: 8002, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: product-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: product-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: product-service
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: product-service}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}

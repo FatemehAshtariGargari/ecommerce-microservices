@@ -1,0 +1,42 @@
+# Public entry point (API gateway role). Requires an ingress controller, e.g.:  minikube addons enable ingress
+# The payment service is deliberately NOT exposed.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop-api
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "2"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "15"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: shop.local
+      http:
+        paths:
+          - {path: /api/auth, pathType: Prefix, backend: {service: {name: user-service, port: {number: 8001}}}}
+          - {path: /api/users, pathType: Prefix, backend: {service: {name: user-service, port: {number: 8001}}}}
+          - {path: /api/products, pathType: Prefix, backend: {service: {name: product-service, port: {number: 8002}}}}
+          - {path: /api/orders, pathType: Prefix, backend: {service: {name: order-service, port: {number: 8003}}}}
+          - {path: /api/notifications, pathType: Prefix, backend: {service: {name: notification-service, port: {number: 8005}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop-tools
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: grafana.shop.local
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: grafana, port: {number: 3000}}}}
+    - host: prometheus.shop.local
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: prometheus, port: {number: 9090}}}}
+    - host: mail.shop.local
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: mailpit, port: {number: 8025}}}}

@@ -1,0 +1,55 @@
+# Deploy with:  kubectl kustomize k8s --load-restrictor=LoadRestrictionsNone | kubectl apply -f -   (see scripts/k8s-deploy.sh)
+# The load-restrictor flag lets the config maps below reuse the files in ../monitoring and ../infra
+# instead of keeping a second copy of them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shop
+
+resources:
+  - 00-namespace.yaml
+  - 01-secrets.yaml
+  - 10-postgres.yaml
+  - 11-mongo.yaml
+  - 12-rabbitmq.yaml
+  - 13-mailpit.yaml
+  - 20-user-service.yaml
+  - 21-product-service.yaml
+  - 22-order-service.yaml
+  - 23-payment-service.yaml
+  - 24-notification-service.yaml
+  - 30-ingress.yaml
+  - 40-prometheus.yaml
+  - 41-alertmanager.yaml
+  - 42-grafana.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: postgres-init
+    files:
+      - init.sh=../infra/postgres-init.sh
+  - name: prometheus-config
+    files:
+      - prometheus.yml=../monitoring/prometheus/prometheus-k8s.yml
+      - alerts.yml=../monitoring/prometheus/alerts.yml
+  - name: alertmanager-config
+    files:
+      - alertmanager.yml=../monitoring/alertmanager/alertmanager.yml
+  - name: grafana-datasource
+    files:
+      - prometheus.yml=../monitoring/grafana/provisioning/datasources/prometheus.yml
+  - name: grafana-dashboard-provider
+    files:
+      - dashboards.yml=../monitoring/grafana/provisioning/dashboards/dashboards.yml
+  - name: grafana-dashboards
+    files:
+      - shop-overview.json=../monitoring/grafana/dashboards/shop-overview.json
+
+# CI rewrites these with `kustomize edit set image` to deploy the images built for a given commit.
+images:
+  - {name: shop/user-service, newName: shop/user-service, newTag: latest}
+  - {name: shop/product-service, newName: shop/product-service, newTag: latest}
+  - {name: shop/order-service, newName: shop/order-service, newTag: latest}
+  - {name: shop/payment-service, newName: shop/payment-service, newTag: latest}
+  - {name: shop/notification-service, newName: shop/notification-service, newTag: latest}

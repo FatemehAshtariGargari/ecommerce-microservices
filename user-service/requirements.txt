@@ -1,0 +1,8 @@
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.27
+sqlalchemy>=2.0,<2.1
+psycopg2-binary>=2.9
+pyjwt>=2.8
+bcrypt>=4.1
+email-validator>=2.1
+prometheus-client>=0.19

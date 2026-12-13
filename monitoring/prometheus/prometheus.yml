@@ -1,0 +1,26 @@
+# Prometheus configuration for docker-compose (static targets).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: user-service
+    static_configs: [{targets: ["user-service:8001"]}]
+  - job_name: product-service
+    static_configs: [{targets: ["product-service:8002"]}]
+  - job_name: order-service
+    static_configs: [{targets: ["order-service:8003"]}]
+  - job_name: payment-service
+    static_configs: [{targets: ["payment-service:8004"]}]
+  - job_name: notification-service
+    static_configs: [{targets: ["notification-service:8005"]}]
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]

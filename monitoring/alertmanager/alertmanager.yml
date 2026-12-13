@@ -1,0 +1,16 @@
+# Alerts are delivered as e-mails to Mailpit (http://localhost:8025) so they can be inspected without a real SMTP server.
+route:
+  receiver: ops-mail
+  group_by: [alertname, job]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: ops-mail
+    email_configs:
+      - to: ops@example.com
+        from: alertmanager@example.com
+        smarthost: mailpit:1025
+        require_tls: false
+        send_resolved: true

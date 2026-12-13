@@ -1,0 +1,83 @@
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~".*-service"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} for more than 30 seconds."
+
+      - alert: NotificationConsumerDisconnected
+        expr: notification_consumer_connected == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Notification consumer lost its RabbitMQ connection"
+          description: "Order events are queueing up in RabbitMQ and customers are not being notified."
+
+  - name: errors-and-latency
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[2m]))
+            / sum by (service) (rate(http_requests_total[2m])) > 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: more than 5% of requests fail with 5xx"
+          description: "5xx ratio is {{ $value | humanizePercentage }}."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }}: p95 latency above 1s"
+          description: "p95 latency is {{ $value | humanizeDuration }}."
+
+  - name: resources
+    rules:
+      - alert: HighCpuUsage
+        expr: rate(process_cpu_seconds_total{job=~".*-service"}[2m]) > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} uses more than 80% of a CPU core"
+          description: "{{ $labels.instance }} CPU usage: {{ $value | humanizePercentage }} of one core."
+
+      - alert: HighMemoryUsage
+        expr: process_resident_memory_bytes{job=~".*-service"} > 400 * 1024 * 1024
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} uses more than 400 MiB of memory"
+          description: "{{ $labels.instance }} RSS: {{ $value | humanize1024 }}B."
+
+  - name: resilience
+    rules:
+      - alert: CircuitBreakerOpen
+        expr: circuit_breaker_state == 2
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: "Circuit breaker '{{ $labels.name }}' is open"
+          description: "{{ $labels.job }} stopped calling {{ $labels.name }} because it keeps failing."
+
+      - alert: OutboxPublishFailures
+        expr: increase(order_events_publish_failures_total[5m]) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Order service cannot publish events to RabbitMQ"
+          description: "Events are safe in the outbox table and will be sent when the broker is back."
+
+      - alert: PaymentGatewayErrors
+        expr: sum(rate(payments_total{status="gateway_error"}[5m])) > 0.2
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Payment gateway is returning errors"
+          description: "Gateway error rate: {{ $value | humanize }} per second."

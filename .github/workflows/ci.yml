@@ -1,0 +1,219 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/shop
+
+jobs:
+  # ------------------------------------------------------------------------------------------------
+  # 1. Unit + API tests, one job per service (run in parallel)
+  # ------------------------------------------------------------------------------------------------
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [user-service, product-service, order-service, payment-service, notification-service]
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ${{ matrix.service }}/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q --junitxml=test-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.service }}
+          path: ${{ matrix.service }}/test-results.xml
+
+  # ------------------------------------------------------------------------------------------------
+  # 2. Static validation of the deployment descriptors
+  # ------------------------------------------------------------------------------------------------
+  validate-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose file is valid
+        run: docker compose config --quiet
+      - name: Prometheus config and alert rules are valid (promtool)
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" prom/prometheus:v2.54.1 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" prom/prometheus:v2.54.1 \
+            check config /etc/prometheus/prometheus-k8s.yml
+      - name: Alertmanager config is valid (amtool)
+        run: |
+          docker run --rm --entrypoint amtool -v "$PWD/monitoring/alertmanager:/cfg:ro" prom/alertmanager:v0.27.0 \
+            check-config /cfg/alertmanager.yml
+      - name: Kubernetes manifests render and pass schema validation
+        run: |
+          kubectl kustomize k8s --load-restrictor=LoadRestrictionsNone > rendered.yaml
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml
+      - name: OpenAPI contracts can be generated from the code
+        run: |
+          pip install -q fastapi sqlalchemy pyjwt bcrypt email-validator prometheus-client pymongo mongomock pika httpx
+          python scripts/export_openapi.py
+
+  # ------------------------------------------------------------------------------------------------
+  # 3. Whole stack with docker compose + end-to-end scenario (incl. fault injection)
+  # ------------------------------------------------------------------------------------------------
+  e2e-compose:
+    needs: [test, validate-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Run end-to-end scenario
+        run: PAYMENT_URL=http://localhost:8004 python3 scripts/e2e_smoke.py
+      - name: Prometheus scrapes all services
+        run: |
+          sleep 15
+          up=$(curl -s 'http://localhost:9090/api/v1/query?query=count(up{job=~".*-service"}==1)' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["result"][0]["value"][1])')
+          echo "services up: $up"; test "$up" = "5"
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  # ------------------------------------------------------------------------------------------------
+  # 4. Deploy the manifests to a throw-away Kubernetes cluster (kind) and run the same scenario
+  # ------------------------------------------------------------------------------------------------
+  e2e-kubernetes:
+    needs: [test, validate-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: shop
+      - name: Build images and load them into the cluster
+        run: |
+          for svc in user-service product-service order-service payment-service notification-service; do
+            docker build -t shop/$svc:latest ./$svc
+            kind load docker-image shop/$svc:latest --name shop
+          done
+      - name: Deploy
+        run: |
+          kubectl kustomize k8s --load-restrictor=LoadRestrictionsNone | kubectl apply -f -
+          for svc in user-service product-service order-service payment-service notification-service; do
+            kubectl -n shop rollout status deployment/$svc --timeout=300s
+          done
+      - name: Smoke test through port-forward
+        run: |
+          kubectl -n shop port-forward deploy/user-service 8001:8001 &
+          kubectl -n shop port-forward deploy/product-service 8002:8002 &
+          kubectl -n shop port-forward deploy/order-service 8003:8003 &
+          kubectl -n shop port-forward deploy/notification-service 8005:8005 &
+          kubectl -n shop port-forward deploy/payment-service 8004:8004 &
+          sleep 5
+          # The e2e script talks to one base URL; a tiny path router stands in for the ingress controller here.
+          python3 scripts/local_router.py &
+          sleep 2
+          BASE_URL=http://localhost:8080 PAYMENT_URL=http://localhost:8004 python3 scripts/e2e_smoke.py
+      - name: Show cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n shop get pods -o wide
+          kubectl -n shop describe pods | tail -n 150
+          kubectl -n shop logs -l part-of=shop --tail=50 --all-containers --prefix
+
+  # ------------------------------------------------------------------------------------------------
+  # 5. Publish images (main branch and version tags only)
+  # ------------------------------------------------------------------------------------------------
+  publish-images:
+    if: github.event_name == 'push'
+    needs: [e2e-compose, e2e-kubernetes]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [user-service, product-service, order-service, payment-service, notification-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}
+          tags: |
+            type=sha,format=long
+            type=ref,event=tag
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ------------------------------------------------------------------------------------------------
+  # 6. Deploy to a real cluster (only when a KUBE_CONFIG secret exists; protected by the "production" environment)
+  # ------------------------------------------------------------------------------------------------
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: publish-images
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for cluster credentials
+        id: creds
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then echo "present=false" >> "$GITHUB_OUTPUT"; else echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Point the manifests at the images built for this commit
+        if: steps.creds.outputs.present == 'true'
+        working-directory: k8s
+        run: |
+          for svc in user-service product-service order-service payment-service notification-service; do
+            owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+            sed -i "s#{name: shop/$svc, newName: shop/$svc, newTag: latest}#{name: shop/$svc, newName: ghcr.io/$owner/shop-$svc, newTag: sha-${{ github.sha }}}#" kustomization.yaml
+          done
+      - name: Apply
+        if: steps.creds.outputs.present == 'true'
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          mkdir -p ~/.kube && echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+          kubectl kustomize k8s --load-restrictor=LoadRestrictionsNone | kubectl apply -f -
+          for svc in user-service product-service order-service payment-service notification-service; do
+            kubectl -n shop rollout status deployment/$svc --timeout=300s
+          done
+      - name: Skipped
+        if: steps.creds.outputs.present != 'true'
+        run: echo "KUBE_CONFIG secret is not configured - deployment step skipped."

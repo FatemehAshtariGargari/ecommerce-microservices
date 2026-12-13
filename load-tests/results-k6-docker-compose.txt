@@ -1,0 +1,33 @@
+     ✓ search 200
+     ✓ product 200
+     ✓ orders 200
+     ✓ order paid
+
+     █ setup
+
+       ✓ login ok
+       ✓ product created
+
+     checks.........................: 100.00% 3542 out of 3542
+     data_received..................: 5.3 MB  52 kB/s
+     data_sent......................: 667 kB  6.6 kB/s
+     http_req_blocked...............: avg=46.06µs  min=4.4µs    med=10.2µs   max=10.63ms  p(90)=16.5µs   p(95)=35.36µs 
+     http_req_connecting............: avg=24µs     min=0s       med=0s       max=10.47ms  p(90)=0s       p(95)=0s      
+     http_req_duration..............: avg=93.44ms  min=5.78ms   med=41.11ms  max=1.53s    p(90)=231.36ms p(95)=376.39ms
+       { expected_response:true }...: avg=93.44ms  min=5.78ms   med=41.11ms  max=1.53s    p(90)=231.36ms p(95)=376.39ms
+     ✓ { kind:browse }..............: avg=68.09ms  min=5.78ms   med=37.72ms  max=626.96ms p(90)=162.59ms p(95)=251.4ms 
+     ✓ { kind:order }...............: avg=433.95ms min=56.06ms  med=317.36ms max=1.53s    p(90)=930.12ms p(95)=1.06s   
+   ✓ http_req_failed................: 0.00%   0 out of 3562
+     http_req_receiving.............: avg=297.47µs min=30.6µs   med=160.15µs max=15.84ms  p(90)=474.02µs p(95)=779.3µs 
+     http_req_sending...............: avg=85.61µs  min=11.3µs   med=30.6µs   max=18.14ms  p(90)=94.06µs  p(95)=154.24µs
+     http_req_tls_handshaking.......: avg=0s       min=0s       med=0s       max=0s       p(90)=0s       p(95)=0s      
+     http_req_waiting...............: avg=93.06ms  min=5.55ms   med=40.91ms  max=1.53s    p(90)=231.21ms p(95)=374.69ms
+     http_reqs......................: 3562    35.035634/s
+     iteration_duration.............: avg=510.33ms min=129.46ms med=491.96ms max=1.82s    p(90)=780.12ms p(95)=916.43ms
+     iterations.....................: 2049    20.15385/s
+   ✓ order_failures.................: 0.00%   0 out of 184
+     order_latency..................: avg=433.95ms min=56.06ms  med=317.36ms max=1.53s    p(90)=930.12ms p(95)=1.06s   
+     orders_paid....................: 184     1.809814/s
+     vus............................: 2       min=0            max=20
+     vus_max........................: 20      min=20           max=20
+

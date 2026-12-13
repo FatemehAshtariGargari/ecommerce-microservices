@@ -1,0 +1,32 @@
+{
+  "vus": 50,
+  "duration_s": 75.9,
+  "requests": 8176,
+  "throughput_rps": 107.7,
+  "kinds": {
+    "browse": {
+      "count": 6740,
+      "errors": 0,
+      "avg_ms": 98.3,
+      "p50_ms": 76.8,
+      "p95_ms": 249.5,
+      "p99_ms": 422.2
+    },
+    "orders_list": {
+      "count": 948,
+      "errors": 0,
+      "avg_ms": 454.6,
+      "p50_ms": 373.9,
+      "p95_ms": 1206.7,
+      "p99_ms": 1434.3
+    },
+    "order": {
+      "count": 488,
+      "errors": 0,
+      "avg_ms": 1139.5,
+      "p50_ms": 998.8,
+      "p95_ms": 2290.7,
+      "p99_ms": 3189.6
+    }
+  }
+}
